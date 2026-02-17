@@ -16,70 +16,82 @@ export const BASE_PRICES: Record<string, number> = {
   '温馨家庭套房': 300
 };
 
-// Mock Holidays for the current year (Generic example)
-// You can expand this list dynamically or fetch from an API in a real app
-const getYear = new Date().getFullYear();
-export const HOLIDAYS: HolidayMap = {
-  [`${getYear}-01-01`]: '元旦',
-  [`${getYear}-02-10`]: '春节',
-  [`${getYear}-04-04`]: '清明',
-  [`${getYear}-05-01`]: '劳动节',
-  [`${getYear}-05-02`]: '假期',
-  [`${getYear}-05-03`]: '假期',
-  [`${getYear}-06-10`]: '端午',
-  [`${getYear}-09-17`]: '中秋',
-  [`${getYear}-10-01`]: '国庆',
-  [`${getYear}-10-02`]: '假期',
-  [`${getYear}-10-03`]: '假期',
+// 2026 Holiday Definitions
+export const HOLIDAY_RANGES = [
+  { name: '春节', start: '2026-02-15', end: '2026-02-23' },
+  { name: '清明节', start: '2026-04-04', end: '2026-04-06' },
+  { name: '劳动节', start: '2026-05-01', end: '2026-05-05' },
+  { name: '端午节', start: '2026-06-19', end: '2026-06-21' },
+  { name: '中秋节', start: '2026-09-25', end: '2026-09-27' },
+  { name: '国庆节', start: '2026-10-01', end: '2026-10-07' },
+];
+
+// Generate Holiday Map for Calendar lookup
+const generateHolidays = (): HolidayMap => {
+  const map: HolidayMap = {};
+  HOLIDAY_RANGES.forEach(h => {
+    let current = new Date(h.start);
+    const end = new Date(h.end);
+    
+    while (current <= end) {
+      const offset = current.getTimezoneOffset() * 60000;
+      const dateStr = new Date(current.getTime() - offset).toISOString().split('T')[0];
+      map[dateStr] = h.name;
+      current.setDate(current.getDate() + 1);
+    }
+  });
+  map['2026-01-01'] = '元旦';
+  return map;
 };
 
-// Helper to define raw data based on screenshots
-const RAW_DATA = [
+export const HOLIDAYS: HolidayMap = generateHolidays();
+
+// Clean Room Definition (All Available)
+const RAW_LAYOUT = [
     // Floor 2
-    { number: '201', type: '雅致标准间', status: RoomStatus.AVAILABLE },
-    { number: '202', type: '舒适大床房', status: RoomStatus.AVAILABLE },
-    { number: '203', type: '雅致标准间', status: RoomStatus.AVAILABLE },
-    { number: '205', type: '豪华双床房', status: RoomStatus.DIRTY },
-    { number: '206', type: '舒适大床房', status: RoomStatus.DIRTY },
-    { number: '207', type: '温馨家庭套房', status: RoomStatus.OCCUPIED, guest: '张伟', source: BookingSource.MEITUAN },
-    { number: '208', type: '舒适大床房', status: RoomStatus.AVAILABLE },
-    { number: '209', type: '温馨家庭套房', status: RoomStatus.AVAILABLE },
-    { number: '210', type: '豪华双床房', status: RoomStatus.DIRTY },
+    { number: '201', type: '雅致标准间' },
+    { number: '202', type: '舒适大床房' },
+    { number: '203', type: '雅致标准间' },
+    { number: '205', type: '豪华双床房' },
+    { number: '206', type: '舒适大床房' },
+    { number: '207', type: '温馨家庭套房' },
+    { number: '208', type: '舒适大床房' },
+    { number: '209', type: '温馨家庭套房' },
+    { number: '210', type: '豪华双床房' },
     
     // Floor 3
-    { number: '301', type: '舒适大床房', status: RoomStatus.AVAILABLE },
-    { number: '302', type: '舒适大床房', status: RoomStatus.AVAILABLE },
-    { number: '303', type: '雅致标准间', status: RoomStatus.AVAILABLE },
-    { number: '305', type: '雅致标准间', status: RoomStatus.DIRTY },
-    { number: '306', type: '舒适大床房', status: RoomStatus.OCCUPIED, guest: '丹敏娜', source: BookingSource.OFFLINE },
-    { number: '307', type: '豪华双床房', status: RoomStatus.AVAILABLE },
-    { number: '308', type: '舒适大床房', status: RoomStatus.DIRTY, guest: '丹敏娜' },
-    { number: '309', type: '温馨家庭套房', status: RoomStatus.OCCUPIED, guest: '刘洋', source: BookingSource.CTRIP },
-    { number: '310', type: '豪华双床房', status: RoomStatus.AVAILABLE },
-    { number: '311', type: '温馨家庭套房', status: RoomStatus.OCCUPIED, guest: '王芳', source: BookingSource.MEITUAN },
+    { number: '301', type: '舒适大床房' },
+    { number: '302', type: '舒适大床房' },
+    { number: '303', type: '雅致标准间' },
+    { number: '305', type: '雅致标准间' },
+    { number: '306', type: '舒适大床房' },
+    { number: '307', type: '豪华双床房' },
+    { number: '308', type: '舒适大床房' },
+    { number: '309', type: '温馨家庭套房' },
+    { number: '310', type: '豪华双床房' },
+    { number: '311', type: '温馨家庭套房' },
 
     // Floor 4
-    { number: '401', type: '舒适大床房', status: RoomStatus.RESERVED, guest: '李宏友' },
-    { number: '402', type: '舒适大床房', status: RoomStatus.DIRTY },
-    { number: '403', type: '雅致标准间', status: RoomStatus.OCCUPIED, guest: '陈明', source: BookingSource.OFFLINE },
-    { number: '405', type: '雅致标准间', status: RoomStatus.AVAILABLE },
-    { number: '406', type: '舒适大床房', status: RoomStatus.AVAILABLE },
-    { number: '407', type: '豪华双床房', status: RoomStatus.AVAILABLE },
-    { number: '408', type: '舒适大床房', status: RoomStatus.AVAILABLE },
-    { number: '409', type: '特惠房', status: RoomStatus.OCCUPIED, guest: '赵强', source: BookingSource.CTRIP },
-    { number: '410', type: '豪华双床房', status: RoomStatus.AVAILABLE },
+    { number: '401', type: '舒适大床房' },
+    { number: '402', type: '舒适大床房' },
+    { number: '403', type: '雅致标准间' },
+    { number: '405', type: '雅致标准间' },
+    { number: '406', type: '舒适大床房' },
+    { number: '407', type: '豪华双床房' },
+    { number: '408', type: '舒适大床房' },
+    { number: '409', type: '特惠房' },
+    { number: '410', type: '豪华双床房' },
 
     // Floor 5
-    { number: '501', type: '豪华双床房', status: RoomStatus.OCCUPIED, guest: '孙丽', source: BookingSource.MEITUAN },
-    { number: '502', type: '豪华双床房', status: RoomStatus.OCCUPIED, guest: '周涛', source: BookingSource.OFFLINE },
-    { number: '503', type: '特惠房', status: RoomStatus.OCCUPIED, guest: '吴杰', source: BookingSource.CTRIP },
-    { number: '505', type: '豪华双床房', status: RoomStatus.OCCUPIED, guest: '郑华', source: BookingSource.MEITUAN },
+    { number: '501', type: '豪华双床房' },
+    { number: '502', type: '豪华双床房' },
+    { number: '503', type: '特惠房' },
+    { number: '505', type: '豪华双床房' },
 ];
 
 const createRooms = (): Room[] => {
-  return RAW_DATA.map((data, index) => {
+  return RAW_LAYOUT.map((data) => {
     const floor = parseInt(data.number.charAt(0));
-    // Default to constant price, can be overridden by state later
     const price = BASE_PRICES[data.type] || 200;
 
     return {
@@ -88,13 +100,9 @@ const createRooms = (): Room[] => {
         floor: floor,
         type: data.type,
         price: price,
-        status: data.status,
-        source: data.source,
-        currentGuest: data.guest ? {
-            name: data.guest,
-            phone: '138****' + Math.floor(Math.random() * 9000 + 1000),
-            checkInDate: new Date().toISOString()
-        } : undefined
+        status: RoomStatus.AVAILABLE, // All start as AVAILABLE
+        source: undefined,
+        currentGuest: undefined
     };
   });
 };

@@ -3,7 +3,8 @@ export enum RoomStatus {
   AVAILABLE = 'AVAILABLE',
   OCCUPIED = 'OCCUPIED',
   DIRTY = 'DIRTY',
-  RESERVED = 'RESERVED'
+  RESERVED = 'RESERVED',
+  MAINTENANCE = 'MAINTENANCE' // Added Maintenance
 }
 
 export enum BookingSource {
@@ -17,7 +18,8 @@ export interface Guest {
   name: string;
   phone: string;
   idCard?: string;
-  checkInDate: string; // ISO String
+  checkInDate: string; // ISO String YYYY-MM-DD
+  checkOutDate?: string; // ISO String YYYY-MM-DD
 }
 
 export interface Room {
@@ -35,9 +37,20 @@ export interface Room {
 export interface LogEntry {
   id: string;
   timestamp: string;
-  action: 'CHECK_IN' | 'CHECK_OUT' | 'RESERVE' | 'CLEAN' | 'PRICE_UPDATE';
+  action: 'CHECK_IN' | 'CHECK_OUT' | 'RESERVE' | 'CLEAN' | 'PRICE_UPDATE' | 'MAINTENANCE';
   roomNumber: string;
   details: string;
+}
+
+export interface BookingHistoryItem {
+  id: string;
+  roomNumber: string;
+  type: string;
+  source: BookingSource;
+  price: number;
+  guestName: string;
+  checkInDate: string;
+  checkOutDate: string;
 }
 
 export interface HolidayMap {

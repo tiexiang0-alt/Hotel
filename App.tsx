@@ -1,37 +1,226 @@
-import React, { useState, useMemo } from 'react';
-import { INITIAL_ROOMS, ROOM_TYPES, BASE_PRICES } from './constants';
-import { Room, RoomStatus, BookingSource, LogEntry } from './types';
+import React, { useState, useMemo, useEffect } from 'react';
+import { INITIAL_ROOMS, ROOM_TYPES, BASE_PRICES, HOLIDAY_RANGES } from './constants';
+import { Room, RoomStatus, BookingSource, LogEntry, BookingHistoryItem } from './types';
 import { RoomCard } from './components/RoomCard';
 import { RoomActionModal } from './components/RoomActionModal';
 import { QuickCheckInModal } from './components/QuickCheckInModal';
 import { PriceManagementModal } from './components/PriceManagementModal';
 import { StatsBoard } from './components/StatsBoard';
-import { LayoutGrid, List, RotateCcw, Search, Zap, BedDouble, DollarSign } from 'lucide-react';
+import { RoomMatrix } from './components/RoomMatrix';
+import { RevenueDashboard } from './components/RevenueDashboard'; 
+import { LayoutGrid, List, RotateCcw, Search, Zap, BedDouble, DollarSign, CalendarDays, Hotel, Calendar, BellRing, PieChart } from 'lucide-react';
 
 export default function App() {
-  const [rooms, setRooms] = useState<Room[]>(INITIAL_ROOMS);
-  const [currentPrices, setCurrentPrices] = useState(BASE_PRICES);
+  // Global Date State
+  const getTodayStr = () => {
+    const d = new Date();
+    const offset = d.getTimezoneOffset() * 60000;
+    return new Date(d.getTime() - offset).toISOString().split('T')[0];
+  };
+  
+  const [selectedDate, setSelectedDate] = useState(getTodayStr());
+
+  // Initialize Rooms
+  const [rooms, setRooms] = useState<Room[]>(() => {
+    try {
+      const saved = localStorage.getItem('hotel_rooms');
+      // Use saved rooms if they exist, otherwise use the clean INITIAL_ROOMS
+      return saved ? JSON.parse(saved) : INITIAL_ROOMS;
+    } catch (e) {
+      return INITIAL_ROOMS;
+    }
+  });
+
+  // Initialize History (Clean start, no mocks)
+  const [history, setHistory] = useState<BookingHistoryItem[]>(() => {
+    try {
+        const saved = localStorage.getItem('hotel_history');
+        return saved ? JSON.parse(saved) : [];
+    } catch (e) {
+        return [];
+    }
+  });
+
+  // --- Automatic Date Synchronization (Rollover) ---
+  useEffect(() => {
+    const today = getTodayStr();
+    let hasChanges = false;
+    const newHistoryItems: BookingHistoryItem[] = [];
+
+    const updatedRooms = rooms.map(room => {
+        // If room is OCCUPIED but checkout date is in the PAST
+        if (room.status === RoomStatus.OCCUPIED && room.currentGuest && room.currentGuest.checkOutDate) {
+            if (room.currentGuest.checkOutDate < today) {
+                hasChanges = true;
+                
+                // 1. Archive to History
+                newHistoryItems.push({
+                    id: Date.now() + Math.random().toString(),
+                    roomNumber: room.number,
+                    type: room.type,
+                    source: room.source || BookingSource.OFFLINE,
+                    price: room.price,
+                    guestName: room.currentGuest.name,
+                    checkInDate: room.currentGuest.checkInDate,
+                    checkOutDate: room.currentGuest.checkOutDate
+                });
+
+                // 2. Auto-checkout to DIRTY
+                return {
+                    ...room,
+                    status: RoomStatus.DIRTY,
+                    currentGuest: undefined,
+                    source: undefined,
+                    notes: room.notes ? `[系统自动退房] ${room.notes}` : '[系统自动退房]'
+                };
+            }
+        }
+        return room;
+    });
+
+    if (hasChanges) {
+        console.log("Auto-synced rooms and archived history.");
+        setRooms(updatedRooms);
+        setHistory(prev => [...prev, ...newHistoryItems]);
+    }
+  }, []); // Run on mount
+  
+  // Initialize Prices
+  const [currentPrices, setCurrentPrices] = useState<Record<string, number>>(() => {
+    try {
+      const saved = localStorage.getItem('hotel_base_prices');
+      return saved ? JSON.parse(saved) : BASE_PRICES;
+    } catch (e) {
+      return BASE_PRICES;
+    }
+  });
+
+  // Track Last Price Update
+  const [lastPriceUpdateTime, setLastPriceUpdateTime] = useState<number>(() => {
+    try {
+        const saved = localStorage.getItem('hotel_last_price_update');
+        return saved ? parseInt(saved) : 0;
+    } catch (e) {
+        return 0;
+    }
+  });
+
+  // Initialize Logs
+  const [logs, setLogs] = useState<LogEntry[]>(() => {
+    try {
+      const saved = localStorage.getItem('hotel_logs');
+      return saved ? JSON.parse(saved) : [];
+    } catch (e) {
+      return [];
+    }
+  });
+
   const [selectedRoom, setSelectedRoom] = useState<Room | null>(null);
   const [isQuickCheckInOpen, setIsQuickCheckInOpen] = useState(false);
   const [isPriceModalOpen, setIsPriceModalOpen] = useState(false);
   const [filter, setFilter] = useState<'ALL' | RoomStatus>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [logs, setLogs] = useState<LogEntry[]>([]);
+  
+  const [currentView, setCurrentView] = useState<'dashboard' | 'matrix' | 'revenue'>('dashboard');
 
-  // Derived state for filtered rooms
+  // --- Persistence Effects ---
+  useEffect(() => { localStorage.setItem('hotel_rooms', JSON.stringify(rooms)); }, [rooms]);
+  useEffect(() => { localStorage.setItem('hotel_base_prices', JSON.stringify(currentPrices)); }, [currentPrices]);
+  useEffect(() => { localStorage.setItem('hotel_last_price_update', lastPriceUpdateTime.toString()); }, [lastPriceUpdateTime]);
+  useEffect(() => { localStorage.setItem('hotel_logs', JSON.stringify(logs)); }, [logs]);
+  useEffect(() => { localStorage.setItem('hotel_history', JSON.stringify(history)); }, [history]);
+
+  // --- Holiday Reminder Logic ---
+  const activeHolidayReminder = useMemo(() => {
+    const current = new Date(selectedDate);
+    const timeValue = current.getTime();
+
+    for (const h of HOLIDAY_RANGES) {
+        const start = new Date(h.start);
+        const end = new Date(h.end);
+        const reminderStart = new Date(start);
+        reminderStart.setDate(start.getDate() - 7);
+        if (timeValue >= reminderStart.getTime() && timeValue <= end.getTime()) {
+            if (lastPriceUpdateTime < reminderStart.getTime()) {
+                return h;
+            }
+        }
+    }
+    return null;
+  }, [selectedDate, lastPriceUpdateTime]);
+
+  // --- Derived State ---
+  const todayStr = getTodayStr();
+  const isViewingToday = selectedDate === todayStr;
+
+  const projectedRooms = useMemo(() => {
+    if (isViewingToday) return rooms;
+    return rooms.map(room => {
+        const pRoom = { ...room };
+        let calculatedStatus = RoomStatus.AVAILABLE;
+        let calculatedGuest = undefined;
+        let calculatedSource = undefined;
+
+        if (room.status === RoomStatus.MAINTENANCE) {
+            calculatedStatus = RoomStatus.MAINTENANCE;
+            pRoom.notes = room.notes;
+        } 
+        else if (room.currentGuest && (room.status === RoomStatus.OCCUPIED || room.status === RoomStatus.RESERVED)) {
+            const { checkInDate, checkOutDate } = room.currentGuest;
+            if (checkInDate && checkOutDate) {
+                if (selectedDate >= checkInDate && selectedDate < checkOutDate) {
+                    calculatedStatus = RoomStatus.OCCUPIED;
+                    calculatedGuest = room.currentGuest;
+                    calculatedSource = room.source;
+                } else if (selectedDate === checkOutDate) {
+                    calculatedStatus = RoomStatus.DIRTY;
+                }
+            }
+        }
+        pRoom.status = calculatedStatus;
+        pRoom.currentGuest = calculatedGuest;
+        pRoom.source = calculatedSource;
+        return pRoom;
+    });
+  }, [rooms, selectedDate, isViewingToday]);
+
   const filteredRooms = useMemo(() => {
-    return rooms.filter(room => {
+    return projectedRooms.filter(room => {
       const matchesFilter = filter === 'ALL' || room.status === filter;
       const matchesSearch = room.number.includes(searchQuery) || 
                             room.currentGuest?.name.toLowerCase().includes(searchQuery.toLowerCase());
       return matchesFilter && matchesSearch;
     });
-  }, [rooms, filter, searchQuery]);
+  }, [projectedRooms, filter, searchQuery]);
 
-  // Actions
-  const handleCheckIn = (roomId: string, guestName: string, source: BookingSource, notes: string) => {
+  // --- Actions ---
+
+  const handleCheckIn = (roomId: string, guestName: string, source: BookingSource, notes: string, checkOutDate?: string) => {
+    if (!isViewingToday) {
+        if(!confirm(`您正在查看未来日期 (${selectedDate})，确认要办理今日操作吗？`)) return;
+        setSelectedDate(todayStr); 
+    }
+
     setRooms(prev => prev.map(room => {
       if (room.id === roomId) {
+        if (guestName === "维修中") {
+            return {
+                ...room,
+                status: RoomStatus.MAINTENANCE,
+                currentGuest: undefined,
+                source: undefined,
+                notes: notes,
+            };
+        }
+
+        let finalCheckOut = checkOutDate;
+        if (!finalCheckOut) {
+            const tmr = new Date();
+            tmr.setDate(tmr.getDate() + 1);
+            const offset = tmr.getTimezoneOffset() * 60000;
+            finalCheckOut = new Date(tmr.getTime() - offset).toISOString().split('T')[0];
+        }
+
         return {
           ...room,
           status: RoomStatus.OCCUPIED,
@@ -40,55 +229,79 @@ export default function App() {
           currentGuest: {
             name: guestName,
             phone: '',
-            checkInDate: new Date().toISOString(),
+            checkInDate: todayStr,
+            checkOutDate: finalCheckOut
           }
         };
       }
       return room;
     }));
     
-    addLog(roomId, 'CHECK_IN', `客人入住: ${guestName} (${source})`);
+    if (guestName === "维修中") {
+        addLog(roomId, 'MAINTENANCE', `房间进入维修状态: ${notes}`);
+    } else {
+        addLog(roomId, 'CHECK_IN', `客人入住: ${guestName} (${source})`);
+    }
   };
 
   const handleCheckOut = (roomId: string) => {
-    setRooms(prev => prev.map(room => {
-      if (room.id === roomId) {
-        return {
-          ...room,
-          status: RoomStatus.DIRTY, // Moves to Dirty status first usually
-          currentGuest: undefined,
-          source: undefined,
-          notes: undefined,
-        };
-      }
-      return room;
-    }));
-    addLog(roomId, 'CHECK_OUT', '客人已退房');
+    if (!isViewingToday) {
+        if(!confirm(`您正在查看 (${selectedDate})，确认要办理实际退房吗？`)) return;
+        setSelectedDate(todayStr);
+    }
+
+    setRooms(prev => {
+        const targetRoom = prev.find(r => r.id === roomId);
+        
+        // Save to history before clearing
+        if (targetRoom && targetRoom.status === RoomStatus.OCCUPIED && targetRoom.currentGuest) {
+            const historyItem: BookingHistoryItem = {
+                id: Date.now().toString(),
+                roomNumber: targetRoom.number,
+                type: targetRoom.type,
+                source: targetRoom.source || BookingSource.OFFLINE,
+                price: targetRoom.price,
+                guestName: targetRoom.currentGuest.name,
+                checkInDate: targetRoom.currentGuest.checkInDate,
+                checkOutDate: targetRoom.currentGuest.checkOutDate || todayStr // Use planned checkout or today
+            };
+            setHistory(h => [...h, historyItem]);
+        }
+
+        return prev.map(room => {
+            if (room.id === roomId) {
+                return {
+                ...room,
+                status: RoomStatus.DIRTY,
+                currentGuest: undefined,
+                source: undefined,
+                notes: undefined,
+                };
+            }
+            return room;
+        });
+    });
+    addLog(roomId, 'CHECK_OUT', '客人已退房，订单归档');
   };
 
   const handleClean = (roomId: string) => {
     setRooms(prev => prev.map(room => {
         if (room.id === roomId) {
-            return { ...room, status: RoomStatus.AVAILABLE };
+            return { ...room, status: RoomStatus.AVAILABLE, notes: undefined };
         }
         return room;
     }));
-    addLog(roomId, 'CLEAN', '房间已打扫 (净房)');
+    addLog(roomId, 'CLEAN', '房间已打扫 (净房) / 维修结束');
   }
 
   const handlePriceUpdate = (type: string, newPrice: number) => {
-    setCurrentPrices(prev => ({
-        ...prev,
-        [type]: newPrice
-    }));
-    // Also update existing rooms of that type to reflect new daily price
+    setCurrentPrices(prev => ({ ...prev, [type]: newPrice }));
     setRooms(prev => prev.map(room => {
-        if (room.type === type) {
-            return { ...room, price: newPrice };
-        }
+        if (room.type === type) return { ...room, price: newPrice };
         return room;
     }));
     addLog('', 'PRICE_UPDATE', `更新 ${type} 基础价为 ¥${newPrice}`);
+    setLastPriceUpdateTime(Date.now());
   };
 
   const addLog = (roomId: string, action: LogEntry['action'], details: string) => {
@@ -100,66 +313,111 @@ export default function App() {
       roomNumber: roomId ? roomNum : '系统',
       details
     };
-    setLogs(prev => [newLog, ...prev].slice(0, 50)); // Keep last 50 logs
+    setLogs(prev => [newLog, ...prev].slice(0, 50)); 
+  };
+
+  const handleResetSystem = () => {
+    if(confirm('确定重置所有数据吗？\n\n这将清除：入住记录、历史报表、房价设置、操作日志。\n\n无法恢复！')) {
+        setRooms(INITIAL_ROOMS); // Use the clean initial rooms
+        setCurrentPrices(BASE_PRICES);
+        setLogs([]);
+        setHistory([]); // Clear history
+        setLastPriceUpdateTime(0);
+        
+        localStorage.clear(); // Clear all
+        setSelectedDate(todayStr);
+    }
   };
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row font-sans text-slate-800">
       
       {/* Sidebar Navigation */}
-      <aside className="w-full md:w-64 bg-slate-900 text-white flex-shrink-0 flex flex-col h-auto md:h-screen sticky top-0 overflow-hidden">
+      <aside className="w-full md:w-64 bg-slate-900 text-white flex-shrink-0 flex flex-col h-auto md:h-screen sticky top-0 overflow-hidden z-20">
         <div className="p-6 border-b border-slate-800">
           <h1 className="text-xl font-bold flex items-center gap-2">
-            <LayoutGrid className="text-blue-400" />
+            <Hotel className="text-blue-400" />
             <span>HotelMaster</span>
           </h1>
           <p className="text-xs text-slate-400 mt-1">酒店管理系统 (PMS)</p>
         </div>
 
-        <div className="p-4 space-y-2 flex-1 overflow-y-auto custom-scrollbar">
-          <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">房态筛选</div>
-          <button 
-            onClick={() => setFilter('ALL')}
-            className={`w-full text-left px-4 py-3 rounded-lg flex items-center justify-between transition-colors ${filter === 'ALL' ? 'bg-blue-600 text-white shadow-md shadow-blue-900/20' : 'hover:bg-slate-800 text-slate-300'}`}
-          >
-            <span>全部房间</span>
-            <span className="bg-slate-700/50 px-2 py-0.5 rounded text-xs">{rooms.length}</span>
-          </button>
+        <div className="p-4 space-y-6 flex-1 overflow-y-auto custom-scrollbar">
           
-          <button 
-            onClick={() => setFilter(RoomStatus.AVAILABLE)}
-            className={`w-full text-left px-4 py-3 rounded-lg flex items-center justify-between transition-colors ${filter === RoomStatus.AVAILABLE ? 'bg-emerald-600 text-white shadow-md shadow-emerald-900/20' : 'hover:bg-slate-800 text-slate-300'}`}
-          >
-            <span>空闲 (净房)</span>
-            <span className="bg-slate-700/50 px-2 py-0.5 rounded text-xs">{rooms.filter(r => r.status === RoomStatus.AVAILABLE).length}</span>
-          </button>
+          {/* Main Navigation */}
+          <div className="space-y-2">
+            <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">系统视图</div>
+            <button 
+                onClick={() => setCurrentView('dashboard')}
+                className={`w-full text-left px-4 py-3 rounded-lg flex items-center gap-3 transition-colors ${currentView === 'dashboard' ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/40' : 'hover:bg-slate-800 text-slate-300'}`}
+            >
+                <LayoutGrid size={18} />
+                <span className="font-medium">前台看板</span>
+            </button>
+            <button 
+                onClick={() => setCurrentView('matrix')}
+                className={`w-full text-left px-4 py-3 rounded-lg flex items-center gap-3 transition-colors ${currentView === 'matrix' ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-900/40' : 'hover:bg-slate-800 text-slate-300'}`}
+            >
+                <CalendarDays size={18} />
+                <span className="font-medium">远期房态</span>
+            </button>
+            <button 
+                onClick={() => setCurrentView('revenue')}
+                className={`w-full text-left px-4 py-3 rounded-lg flex items-center gap-3 transition-colors ${currentView === 'revenue' ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/40' : 'hover:bg-slate-800 text-slate-300'}`}
+            >
+                <PieChart size={18} />
+                <span className="font-medium">营收报表</span>
+            </button>
+          </div>
 
-          <button 
-            onClick={() => setFilter(RoomStatus.OCCUPIED)}
-            className={`w-full text-left px-4 py-3 rounded-lg flex items-center justify-between transition-colors ${filter === RoomStatus.OCCUPIED ? 'bg-rose-600 text-white shadow-md shadow-rose-900/20' : 'hover:bg-slate-800 text-slate-300'}`}
-          >
-            <span>在住</span>
-            <span className="bg-slate-700/50 px-2 py-0.5 rounded text-xs">{rooms.filter(r => r.status === RoomStatus.OCCUPIED).length}</span>
-          </button>
+          {/* Filters - Only show if in dashboard or matrix view */}
+          {currentView !== 'revenue' && (
+          <div className="space-y-2">
+            <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">房态筛选</div>
+            <button 
+                onClick={() => setFilter('ALL')}
+                className={`w-full text-left px-4 py-2.5 rounded-lg flex items-center justify-between transition-colors ${filter === 'ALL' ? 'bg-slate-700 text-white' : 'hover:bg-slate-800 text-slate-400'}`}
+            >
+                <span className="text-sm">全部房间</span>
+                <span className="bg-slate-800 px-2 py-0.5 rounded text-xs opacity-70">{projectedRooms.length}</span>
+            </button>
+            
+            <button 
+                onClick={() => setFilter(RoomStatus.AVAILABLE)}
+                className={`w-full text-left px-4 py-2.5 rounded-lg flex items-center justify-between transition-colors ${filter === RoomStatus.AVAILABLE ? 'bg-emerald-900/50 text-emerald-400 border border-emerald-800' : 'hover:bg-slate-800 text-slate-400'}`}
+            >
+                <span className="text-sm">空闲 (净房)</span>
+                <span className="bg-slate-800 px-2 py-0.5 rounded text-xs opacity-70">{projectedRooms.filter(r => r.status === RoomStatus.AVAILABLE).length}</span>
+            </button>
 
-           <button 
-            onClick={() => setFilter(RoomStatus.DIRTY)}
-            className={`w-full text-left px-4 py-3 rounded-lg flex items-center justify-between transition-colors ${filter === RoomStatus.DIRTY ? 'bg-amber-600 text-white shadow-md shadow-amber-900/20' : 'hover:bg-slate-800 text-slate-300'}`}
-          >
-            <span>脏房/打扫</span>
-            <span className="bg-slate-700/50 px-2 py-0.5 rounded text-xs">{rooms.filter(r => r.status === RoomStatus.DIRTY).length}</span>
-          </button>
+            <button 
+                onClick={() => setFilter(RoomStatus.OCCUPIED)}
+                className={`w-full text-left px-4 py-2.5 rounded-lg flex items-center justify-between transition-colors ${filter === RoomStatus.OCCUPIED ? 'bg-rose-900/50 text-rose-400 border border-rose-800' : 'hover:bg-slate-800 text-slate-400'}`}
+            >
+                <span className="text-sm">在住</span>
+                <span className="bg-slate-800 px-2 py-0.5 rounded text-xs opacity-70">{projectedRooms.filter(r => r.status === RoomStatus.OCCUPIED).length}</span>
+            </button>
+
+            <button 
+                onClick={() => setFilter(RoomStatus.MAINTENANCE)}
+                className={`w-full text-left px-4 py-2.5 rounded-lg flex items-center justify-between transition-colors ${filter === RoomStatus.MAINTENANCE ? 'bg-slate-600 text-white border border-slate-500' : 'hover:bg-slate-800 text-slate-400'}`}
+            >
+                <span className="text-sm">维修/停用</span>
+                <span className="bg-slate-800 px-2 py-0.5 rounded text-xs opacity-70">{projectedRooms.filter(r => r.status === RoomStatus.MAINTENANCE).length}</span>
+            </button>
+          </div>
+          )}
 
           {/* Room Type Inventory Section */}
-          <div className="pt-6 mt-2 border-t border-slate-800">
+          <div className="pt-4 border-t border-slate-800">
             <div className="flex items-center gap-2 mb-3 px-1">
                 <BedDouble size={14} className="text-slate-500" />
-                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">实时剩余房量</span>
+                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">实时剩余 ({selectedDate.substring(5)})</span>
             </div>
             <div className="space-y-3">
                 {ROOM_TYPES.map(type => {
-                    const available = rooms.filter(r => r.type === type && r.status === RoomStatus.AVAILABLE).length;
-                    const total = rooms.filter(r => r.type === type).length;
+                    const available = projectedRooms.filter(r => r.type === type && r.status === RoomStatus.AVAILABLE).length;
+                    const total = projectedRooms.filter(r => r.type === type).length;
                     const percentage = total > 0 ? (available / total) * 100 : 0;
                     
                     return (
@@ -170,7 +428,6 @@ export default function App() {
                                     {available} <span className="text-slate-600 font-normal">/ {total}</span>
                                 </span>
                             </div>
-                            {/* Mini progress bar */}
                             <div className="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
                                 <div 
                                     className={`h-full rounded-full transition-all duration-500 ${available === 0 ? 'bg-rose-500' : available < 3 ? 'bg-amber-500' : 'bg-emerald-500'}`} 
@@ -184,7 +441,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mini Log Feed in Sidebar */}
+        {/* Mini Log Feed */}
         <div className="p-4 bg-slate-950 border-t border-slate-800 hidden md:block">
           <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-2">
             <List size={12} /> 最近动态
@@ -197,7 +454,12 @@ export default function App() {
                     <span>{log.roomNumber}</span>
                     <span>{log.timestamp}</span>
                 </div>
-                <div className={`mt-0.5 ${log.action === 'CHECK_IN' ? 'text-blue-400' : log.action === 'CHECK_OUT' ? 'text-rose-400' : 'text-slate-300'}`}>
+                <div className={`mt-0.5 ${
+                    log.action === 'CHECK_IN' ? 'text-blue-400' : 
+                    log.action === 'CHECK_OUT' ? 'text-rose-400' : 
+                    log.action === 'MAINTENANCE' ? 'text-gray-400' :
+                    'text-slate-300'
+                }`}>
                     {log.details}
                 </div>
               </div>
@@ -208,13 +470,42 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 bg-slate-50 h-auto md:h-screen overflow-y-auto">
-        <div className="p-4 md:p-8 max-w-7xl mx-auto">
+        <div className="p-4 md:p-8 max-w-7xl mx-auto min-h-full flex flex-col">
           
           {/* Header & Search */}
-          <div className="flex flex-col md:flex-row justify-between items-center mb-8 gap-4">
+          <div className="flex flex-col md:flex-row justify-between items-center mb-6 gap-4 flex-shrink-0">
             <div>
-                <h2 className="text-2xl font-bold text-gray-800">前台看板</h2>
-                <p className="text-gray-500 text-sm">今日: {new Date().toLocaleDateString()}</p>
+                <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
+                    {currentView === 'dashboard' ? '前台看板' : currentView === 'matrix' ? '远期房态表' : '营收报表'}
+                </h2>
+                
+                {/* Date Picker Control */}
+                {currentView !== 'revenue' && (
+                <div className="flex items-center gap-2 mt-1">
+                    <div className="relative">
+                        <input 
+                            type="date" 
+                            value={selectedDate}
+                            onChange={(e) => setSelectedDate(e.target.value)}
+                            className="pl-8 pr-2 py-1 text-sm bg-white border border-gray-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-700 font-medium shadow-sm cursor-pointer"
+                        />
+                        <Calendar size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                    </div>
+                    {!isViewingToday && (
+                        <button 
+                            onClick={() => setSelectedDate(todayStr)}
+                            className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded hover:bg-blue-200 transition-colors"
+                        >
+                            回今天
+                        </button>
+                    )}
+                </div>
+                )}
+                {currentView === 'revenue' && (
+                    <div className="flex items-center gap-2 mt-1 text-sm text-gray-500">
+                        统计范围: {new Date(new Date().setDate(new Date().getDate() - 6)).toLocaleDateString()} - {new Date().toLocaleDateString()}
+                    </div>
+                )}
             </div>
             
             <div className="flex gap-2 w-full md:w-auto items-center">
@@ -246,40 +537,90 @@ export default function App() {
                     />
                 </div>
                 <button 
-                    onClick={() => setRooms(INITIAL_ROOMS)}
+                    onClick={handleResetSystem}
                     className="p-2 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 text-gray-600"
-                    title="重置演示数据"
+                    title="重置系统数据"
                 >
                     <RotateCcw size={20} />
                 </button>
             </div>
           </div>
 
-          {/* Stats Dashboard */}
-          <StatsBoard rooms={rooms} />
-
-          {/* Room Grid */}
-          <div className="mb-4">
-             <h3 className="text-gray-700 font-semibold mb-4 flex items-center gap-2">
-                房间概览
-             </h3>
-             
-             {filteredRooms.length === 0 ? (
-                 <div className="text-center py-20 bg-white rounded-xl border border-gray-200 border-dashed">
-                     <p className="text-gray-400">没有符合条件的房间。</p>
-                 </div>
-             ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                    {filteredRooms.map(room => (
-                    <RoomCard 
-                        key={room.id} 
-                        room={room} 
-                        onClick={(r) => setSelectedRoom(r)} 
-                    />
-                    ))}
+          {/* Holiday Price Reminder Banner */}
+          {activeHolidayReminder && (
+             <div className="mb-6 bg-red-50 border-l-4 border-red-500 p-4 rounded-r-lg shadow-sm animate-in slide-in-from-top-4 flex justify-between items-center">
+                <div className="flex gap-3">
+                    <div className="bg-red-100 p-2 rounded-full h-fit">
+                        <BellRing className="text-red-600 animate-pulse" size={24} />
+                    </div>
+                    <div>
+                        <h3 className="font-bold text-red-800 text-lg">
+                            {activeHolidayReminder.name} 即将到来 ({activeHolidayReminder.start})
+                        </h3>
+                        <p className="text-red-600 text-sm">
+                            检测到节假日临近，请及时调整房价！提醒将在您更新价格后消失。
+                        </p>
+                    </div>
                 </div>
-             )}
-          </div>
+                <button 
+                    onClick={() => setIsPriceModalOpen(true)}
+                    className="bg-red-600 hover:bg-red-700 text-white px-6 py-2 rounded-lg font-bold shadow-md transition-colors whitespace-nowrap"
+                >
+                    立即改价
+                </button>
+             </div>
+          )}
+
+          {!isViewingToday && currentView === 'dashboard' && !activeHolidayReminder && (
+              <div className="mb-4 bg-amber-50 border border-amber-200 text-amber-800 px-4 py-3 rounded-lg flex items-center gap-3 animate-in slide-in-from-top-2">
+                  <CalendarDays size={20} />
+                  <div>
+                      <p className="font-bold text-sm">您正在预览未来房态 ({selectedDate})</p>
+                      <p className="text-xs opacity-80">当前展示的是基于预订信息的推演状态，并非今日实时状态。</p>
+                  </div>
+              </div>
+          )}
+
+          {/* Conditional Rendering based on View */}
+          {currentView === 'dashboard' ? (
+            <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-300">
+                {/* Stats Dashboard - Passing projected rooms and selected date */}
+                <StatsBoard rooms={projectedRooms} date={selectedDate} />
+
+                {/* Room Grid - Showing projected status */}
+                <div>
+                    <h3 className="text-gray-700 font-semibold mb-4 flex items-center gap-2">
+                        房间概览 <span className="text-sm font-normal text-gray-400">({selectedDate})</span>
+                    </h3>
+                    
+                    {filteredRooms.length === 0 ? (
+                        <div className="text-center py-20 bg-white rounded-xl border border-gray-200 border-dashed">
+                            <p className="text-gray-400">没有符合条件的房间。</p>
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+                            {filteredRooms.map(room => (
+                            <RoomCard 
+                                key={room.id} 
+                                room={room} 
+                                onClick={(r) => setSelectedRoom(r)} 
+                            />
+                            ))}
+                        </div>
+                    )}
+                </div>
+            </div>
+          ) : currentView === 'matrix' ? (
+            <div className="flex-1 flex flex-col animate-in fade-in slide-in-from-bottom-4 duration-300">
+                 <RoomMatrix rooms={rooms} startDate={selectedDate} />
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col animate-in fade-in slide-in-from-bottom-4 duration-300">
+                {/* Revenue View: Passed both history and current active rooms for full picture */}
+                <RevenueDashboard history={history} rooms={rooms} />
+            </div>
+          )}
+
         </div>
       </main>
 

@@ -7,7 +7,7 @@ interface QuickCheckInModalProps {
   isOpen: boolean;
   onClose: () => void;
   rooms: Room[];
-  onCheckIn: (roomId: string, guestName: string, source: BookingSource, notes: string) => void;
+  onCheckIn: (roomId: string, guestName: string, source: BookingSource, notes: string, checkOutDate?: string) => void;
 }
 
 export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({ isOpen, onClose, rooms, onCheckIn }) => {
@@ -17,12 +17,17 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({ isOpen, on
   const [source, setSource] = useState<BookingSource>(BookingSource.OFFLINE);
   const [notes, setNotes] = useState('');
   
-  // Date State
-  const [checkInDate, setCheckInDate] = useState(new Date().toISOString().split('T')[0]);
+  // Date State - Use local time ISO string to avoid UTC offset issues
+  const getLocalISOString = (d: Date) => {
+    const offset = d.getTimezoneOffset() * 60000;
+    return new Date(d.getTime() - offset).toISOString().split('T')[0];
+  };
+
+  const [checkInDate, setCheckInDate] = useState(getLocalISOString(new Date()));
   const [checkOutDate, setCheckOutDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 1); // Default to tomorrow
-    return d.toISOString().split('T')[0];
+    return getLocalISOString(d);
   });
 
   const [activeTab, setActiveTab] = useState<'form' | 'forecast'>('form');
@@ -53,14 +58,18 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({ isOpen, on
     return diffDays > 0 ? diffDays : 0;
   }, [checkInDate, checkOutDate]);
 
-  // Generate next 7 days
+  // Generate next 7 days for forecast
   const next7Days = useMemo(() => {
     const days = [];
     const today = new Date();
     for (let i = 0; i < 7; i++) {
         const d = new Date(today);
         d.setDate(today.getDate() + i);
-        const dateStr = d.toISOString().split('T')[0];
+        
+        // Use local date string for holiday lookup
+        const offset = d.getTimezoneOffset() * 60000;
+        const dateStr = new Date(d.getTime() - offset).toISOString().split('T')[0];
+        
         days.push({
             label: `${d.getMonth() + 1}/${d.getDate()}`,
             dateObj: d,
@@ -95,7 +104,7 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({ isOpen, on
     if (newDate >= checkOutDate) {
         const d = new Date(newDate);
         d.setDate(d.getDate() + 1);
-        setCheckOutDate(d.toISOString().split('T')[0]);
+        setCheckOutDate(getLocalISOString(d));
     }
   };
 
@@ -105,7 +114,8 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({ isOpen, on
 
     const finalNotes = `[${checkInDate} 至 ${checkOutDate} (${nights}晚)] ${notes}`;
     
-    onCheckIn(selectedRoomId, guestName, source, finalNotes);
+    // Pass checkOutDate explicitly
+    onCheckIn(selectedRoomId, guestName, source, finalNotes, checkOutDate);
     
     // Close and reset basic fields
     onClose();
@@ -113,11 +123,11 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({ isOpen, on
     setNotes('');
     
     // Reset dates
-    const today = new Date().toISOString().split('T')[0];
-    setCheckInDate(today);
+    const today = new Date();
+    setCheckInDate(getLocalISOString(today));
     const tmr = new Date();
     tmr.setDate(tmr.getDate() + 1);
-    setCheckOutDate(tmr.toISOString().split('T')[0]);
+    setCheckOutDate(getLocalISOString(tmr));
   };
 
   if (!isOpen) return null;

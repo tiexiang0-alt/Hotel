@@ -1,4 +1,3 @@
-
 import React, { useMemo } from 'react';
 import { X, TrendingUp, Calendar, DollarSign, Save } from 'lucide-react';
 import { ROOM_TYPES, HOLIDAYS } from '../constants';
@@ -19,7 +18,7 @@ export const PriceManagementModal: React.FC<PriceManagementModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
-  // Generate 14-day price trend data simulating weekends and holidays
+  // Generate 14-day price trend data using LOCAL time to avoid timezone issues
   const trendData = useMemo(() => {
     const data = [];
     const today = new Date();
@@ -27,7 +26,12 @@ export const PriceManagementModal: React.FC<PriceManagementModalProps> = ({
     for (let i = 0; i < 14; i++) {
       const date = new Date(today);
       date.setDate(today.getDate() + i);
-      const dateStr = date.toISOString().split('T')[0];
+      
+      // Use helper to get YYYY-MM-DD in local time
+      const offset = date.getTimezoneOffset() * 60000;
+      const localDate = new Date(date.getTime() - offset);
+      const dateStr = localDate.toISOString().split('T')[0];
+      
       const dayOfWeek = date.getDay();
       const isWeekend = dayOfWeek === 5 || dayOfWeek === 6; // Fri & Sat
       const holidayName = HOLIDAYS[dateStr];
@@ -115,20 +119,20 @@ export const PriceManagementModal: React.FC<PriceManagementModalProps> = ({
                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                  <XAxis 
                     dataKey="date" 
-                    tick={{fontSize: 12, fill: '#64748b'}} 
                     axisLine={false}
                     tickLine={false}
                     height={60}
-                    tickContent={(props) => {
+                    tick={(props: any) => {
                         const { x, y, payload } = props;
                         const dataItem = trendData[payload.index];
+                        if (!dataItem) return null;
                         return (
                             <g transform={`translate(${x},${y})`}>
                                 <text x={0} y={0} dy={16} textAnchor="middle" fill={dataItem.isWeekend ? '#f43f5e' : '#64748b'} fontSize={12}>
                                     {payload.value}
                                 </text>
                                 {dataItem.holiday && (
-                                    <text x={0} y={0} dy={32} textAnchor="middle" fill="#dc2626" fontWeight="bold" fontSize={10}>
+                                    <text x={0} y={0} dy={34} textAnchor="middle" fill="#dc2626" fontWeight="bold" fontSize={11}>
                                         {dataItem.holiday}
                                     </text>
                                 )}

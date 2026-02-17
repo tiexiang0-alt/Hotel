@@ -1,6 +1,6 @@
 import React from 'react';
 import { Room, RoomStatus, BookingSource } from '../types';
-import { User, Lock, CheckCircle, Clock, AlertTriangle } from 'lucide-react';
+import { User, Lock, CheckCircle, Clock, AlertTriangle, Wrench, LogOut } from 'lucide-react';
 
 interface RoomCardProps {
   room: Room;
@@ -9,6 +9,17 @@ interface RoomCardProps {
 
 export const RoomCard: React.FC<RoomCardProps> = ({ room, onClick }) => {
   
+  // Check if check-out date is TODAY (and room is currently occupied)
+  const isCheckingOutToday = React.useMemo(() => {
+    if (room.status === RoomStatus.OCCUPIED && room.currentGuest && room.currentGuest.checkOutDate) {
+        const today = new Date();
+        const offset = today.getTimezoneOffset() * 60000;
+        const todayStr = new Date(today.getTime() - offset).toISOString().split('T')[0];
+        return room.currentGuest.checkOutDate === todayStr;
+    }
+    return false;
+  }, [room]);
+
   const getStatusStyles = (status: RoomStatus) => {
     switch (status) {
       case RoomStatus.AVAILABLE:
@@ -19,6 +30,8 @@ export const RoomCard: React.FC<RoomCardProps> = ({ room, onClick }) => {
         return 'bg-amber-50 border-l-4 border-l-hotel-dirty hover:border-l-[6px]';
       case RoomStatus.RESERVED:
         return 'bg-blue-50 border-l-4 border-l-hotel-reserved hover:border-l-[6px]';
+      case RoomStatus.MAINTENANCE:
+        return 'bg-slate-100 border-l-4 border-l-slate-500 hover:border-l-[6px] opacity-80';
       default:
         return 'bg-white';
     }
@@ -30,6 +43,7 @@ export const RoomCard: React.FC<RoomCardProps> = ({ room, onClick }) => {
       case RoomStatus.OCCUPIED: return <Lock size={16} className="text-hotel-occupied" />;
       case RoomStatus.DIRTY: return <AlertTriangle size={16} className="text-hotel-dirty" />;
       case RoomStatus.RESERVED: return <Clock size={16} className="text-hotel-reserved" />;
+      case RoomStatus.MAINTENANCE: return <Wrench size={16} className="text-slate-500" />;
       default: return null;
     }
   };
@@ -46,8 +60,9 @@ export const RoomCard: React.FC<RoomCardProps> = ({ room, onClick }) => {
     switch (status) {
       case RoomStatus.AVAILABLE: return '空闲';
       case RoomStatus.OCCUPIED: return '在住';
-      case RoomStatus.DIRTY: return '脏房/维护';
-      case RoomStatus.RESERVED: return '预订';
+      case RoomStatus.DIRTY: return '脏房/待扫';
+      case RoomStatus.RESERVED: return '已预订';
+      case RoomStatus.MAINTENANCE: return '维修中';
       default: return status;
     }
   };
@@ -61,7 +76,15 @@ export const RoomCard: React.FC<RoomCardProps> = ({ room, onClick }) => {
     >
       <div className="flex justify-between items-start">
         <div>
-          <h3 className="text-lg font-bold text-gray-800">{room.number}</h3>
+          <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
+            {room.number}
+            {room.status === RoomStatus.MAINTENANCE && <span className="text-[10px] bg-slate-200 text-slate-600 px-1 rounded">停用</span>}
+            {isCheckingOutToday && (
+                <span className="flex items-center gap-0.5 text-[10px] bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded font-bold animate-pulse">
+                    <LogOut size={10} /> 预离
+                </span>
+            )}
+          </h3>
           <p className="text-xs text-gray-500 truncate w-24">{room.type}</p>
         </div>
         {getStatusIcon(room.status)}
@@ -87,9 +110,20 @@ export const RoomCard: React.FC<RoomCardProps> = ({ room, onClick }) => {
             )}
           </>
         ) : (
-          <span className={`text-sm font-medium ${room.status === RoomStatus.AVAILABLE ? 'text-hotel-available' : room.status === RoomStatus.DIRTY ? 'text-hotel-dirty' : 'text-gray-500'}`}>
-            {getStatusLabel(room.status)}
-          </span>
+          <div className="flex flex-col">
+              <span className={`text-sm font-medium ${
+                  room.status === RoomStatus.AVAILABLE ? 'text-hotel-available' : 
+                  room.status === RoomStatus.DIRTY ? 'text-hotel-dirty' : 
+                  room.status === RoomStatus.MAINTENANCE ? 'text-slate-500' :
+                  'text-gray-500'
+              }`}>
+                {getStatusLabel(room.status)}
+              </span>
+              {/* Show price for available rooms */}
+              {room.status === RoomStatus.AVAILABLE && (
+                  <span className="text-xs text-gray-400 mt-0.5">¥{room.price}/晚</span>
+              )}
+          </div>
         )}
       </div>
     </div>
