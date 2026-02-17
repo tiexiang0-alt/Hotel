@@ -1,0 +1,5 @@
+{
+  "name": "Copy of HotelMaster PMS",
+  "description": "A visual hotel management system integrating offline and online (Meituan, Ctrip) bookings with room status tracking.",
+  "requestFramePermissions": []
+}
