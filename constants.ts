@@ -102,7 +102,8 @@ const createRooms = (): Room[] => {
         price: price,
         status: RoomStatus.AVAILABLE, // All start as AVAILABLE
         source: undefined,
-        currentGuest: undefined
+        currentGuest: undefined,
+        reservations: []
     };
   });
 };

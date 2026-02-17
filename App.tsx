@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { INITIAL_ROOMS, ROOM_TYPES, BASE_PRICES, HOLIDAY_RANGES } from './constants';
-import { Room, RoomStatus, BookingSource, LogEntry, BookingHistoryItem } from './types';
+import { Room, RoomStatus, BookingSource, LogEntry, BookingHistoryItem, Reservation } from './types';
 import { RoomCard } from './components/RoomCard';
 import { RoomActionModal } from './components/RoomActionModal';
 import { QuickCheckInModal } from './components/QuickCheckInModal';
@@ -25,7 +25,9 @@ export default function App() {
     try {
       const saved = localStorage.getItem('hotel_rooms');
       // Use saved rooms if they exist, otherwise use the clean INITIAL_ROOMS
-      return saved ? JSON.parse(saved) : INITIAL_ROOMS;
+      const parsed = saved ? JSON.parse(saved) : INITIAL_ROOMS;
+      // Ensure reservations array exists for legacy data
+      return parsed.map((r: Room) => ({ ...r, reservations: r.reservations || [] }));
     } catch (e) {
       return INITIAL_ROOMS;
     }
@@ -154,29 +156,58 @@ export default function App() {
   const isViewingToday = selectedDate === todayStr;
 
   const projectedRooms = useMemo(() => {
-    if (isViewingToday) return rooms;
     return rooms.map(room => {
         const pRoom = { ...room };
+        
+        // 1. If viewing TODAY, respect physical status (Maintenance/Dirty/Occupied)
+        if (isViewingToday) {
+             if (room.status === RoomStatus.MAINTENANCE || room.status === RoomStatus.DIRTY) {
+                 return pRoom; 
+             }
+             if (room.status === RoomStatus.OCCUPIED) {
+                 return pRoom;
+             }
+        }
+
+        // 2. Project status based on Dates (Guest Stays & Reservations)
         let calculatedStatus = RoomStatus.AVAILABLE;
         let calculatedGuest = undefined;
         let calculatedSource = undefined;
 
-        if (room.status === RoomStatus.MAINTENANCE) {
-            calculatedStatus = RoomStatus.MAINTENANCE;
-            pRoom.notes = room.notes;
-        } 
-        else if (room.currentGuest && (room.status === RoomStatus.OCCUPIED || room.status === RoomStatus.RESERVED)) {
+        // A. Check Active Stays (Occupied/Reserved in DB)
+        // Only if the stay covers the selected date
+        if (room.currentGuest && (room.status === RoomStatus.OCCUPIED || room.status === RoomStatus.RESERVED)) {
             const { checkInDate, checkOutDate } = room.currentGuest;
             if (checkInDate && checkOutDate) {
                 if (selectedDate >= checkInDate && selectedDate < checkOutDate) {
                     calculatedStatus = RoomStatus.OCCUPIED;
                     calculatedGuest = room.currentGuest;
                     calculatedSource = room.source;
-                } else if (selectedDate === checkOutDate) {
-                    calculatedStatus = RoomStatus.DIRTY;
+                } else if (selectedDate === checkOutDate && !isViewingToday) {
+                    // Future checkout day shows as Dirty/Available
+                    calculatedStatus = RoomStatus.DIRTY; 
                 }
             }
         }
+
+        // B. Check Reservations
+        // Only if we haven't found an active stay for this date
+        if (calculatedStatus === RoomStatus.AVAILABLE && room.reservations) {
+            const res = room.reservations.find(r => 
+                selectedDate >= r.checkInDate && selectedDate < r.checkOutDate
+            );
+            if (res) {
+                calculatedStatus = RoomStatus.RESERVED;
+                calculatedGuest = {
+                    name: res.guestName,
+                    phone: res.phone,
+                    checkInDate: res.checkInDate,
+                    checkOutDate: res.checkOutDate
+                };
+                calculatedSource = res.source;
+            }
+        }
+
         pRoom.status = calculatedStatus;
         pRoom.currentGuest = calculatedGuest;
         pRoom.source = calculatedSource;
@@ -193,9 +224,27 @@ export default function App() {
     });
   }, [projectedRooms, filter, searchQuery]);
 
+  const availableRoomsForSwap = useMemo(() => {
+      // Only show available (clean) rooms for swapping
+      return rooms.filter(r => r.status === RoomStatus.AVAILABLE);
+  }, [rooms]);
+
   // --- Actions ---
 
-  const handleCheckIn = (roomId: string, guestName: string, source: BookingSource, notes: string, checkOutDate?: string) => {
+  const handleReserve = (roomId: string, reservation: Reservation) => {
+      setRooms(prev => prev.map(room => {
+          if (room.id === roomId) {
+              return {
+                  ...room,
+                  reservations: [...(room.reservations || []), reservation]
+              };
+          }
+          return room;
+      }));
+      addLog(roomId, 'RESERVE', `新增预订: ${reservation.guestName} (${reservation.checkInDate})`);
+  };
+
+  const handleCheckIn = (roomId: string, guestName: string, source: BookingSource, notes: string, checkOutDate?: string, checkInDate?: string) => {
     if (!isViewingToday) {
         if(!confirm(`您正在查看未来日期 (${selectedDate})，确认要办理今日操作吗？`)) return;
         setSelectedDate(todayStr); 
@@ -221,6 +270,9 @@ export default function App() {
             finalCheckOut = new Date(tmr.getTime() - offset).toISOString().split('T')[0];
         }
 
+        // Clean up any fulfilled reservations (starting today)
+        const cleanReservations = (room.reservations || []).filter(r => r.checkInDate !== (checkInDate || todayStr));
+
         return {
           ...room,
           status: RoomStatus.OCCUPIED,
@@ -229,9 +281,10 @@ export default function App() {
           currentGuest: {
             name: guestName,
             phone: '',
-            checkInDate: todayStr,
+            checkInDate: checkInDate || todayStr,
             checkOutDate: finalCheckOut
-          }
+          },
+          reservations: cleanReservations
         };
       }
       return room;
@@ -263,7 +316,8 @@ export default function App() {
                 price: targetRoom.price,
                 guestName: targetRoom.currentGuest.name,
                 checkInDate: targetRoom.currentGuest.checkInDate,
-                checkOutDate: targetRoom.currentGuest.checkOutDate || todayStr // Use planned checkout or today
+                // Use todayStr as the actual checkout date for accurate daily tracking
+                checkOutDate: todayStr 
             };
             setHistory(h => [...h, historyItem]);
         }
@@ -282,6 +336,59 @@ export default function App() {
         });
     });
     addLog(roomId, 'CHECK_OUT', '客人已退房，订单归档');
+  };
+
+  const handleChangeRoom = (oldRoomId: string, newRoomId: string) => {
+      setRooms(prev => {
+          const oldRoom = prev.find(r => r.id === oldRoomId);
+          const newRoom = prev.find(r => r.id === newRoomId);
+
+          if (!oldRoom || !newRoom || !oldRoom.currentGuest) return prev;
+
+          // 1. Mark old room as DIRTY
+          const updatedOldRoom: Room = {
+              ...oldRoom,
+              status: RoomStatus.DIRTY,
+              currentGuest: undefined,
+              source: undefined,
+              notes: '换房迁出',
+          };
+
+          // 2. Mark new room as OCCUPIED with guest info, preserving its reservations
+          const updatedNewRoom: Room = {
+              ...newRoom,
+              status: RoomStatus.OCCUPIED,
+              source: oldRoom.source,
+              notes: oldRoom.notes ? `(换房自${oldRoom.number}) ${oldRoom.notes}` : `换房自${oldRoom.number}`,
+              currentGuest: { ...oldRoom.currentGuest },
+              reservations: newRoom.reservations // Preserve existing reservations of the new room
+          };
+
+          return prev.map(r => {
+              if (r.id === oldRoomId) return updatedOldRoom;
+              if (r.id === newRoomId) return updatedNewRoom;
+              return r;
+          });
+      });
+      addLog(oldRoomId, 'CHECK_IN', `客人换房至 ${rooms.find(r => r.id === newRoomId)?.number}`);
+  };
+
+  const handleUpdateGuestInfo = (roomId: string, guestName: string, checkOutDate: string, notes: string) => {
+      setRooms(prev => prev.map(room => {
+          if (room.id === roomId && room.currentGuest) {
+              return {
+                  ...room,
+                  notes: notes,
+                  currentGuest: {
+                      ...room.currentGuest,
+                      name: guestName,
+                      checkOutDate: checkOutDate
+                  }
+              };
+          }
+          return room;
+      }));
+      addLog(roomId, 'CHECK_IN', '更新客人信息/续住');
   };
 
   const handleClean = (roomId: string) => {
@@ -397,6 +504,14 @@ export default function App() {
                 <span className="text-sm">在住</span>
                 <span className="bg-slate-800 px-2 py-0.5 rounded text-xs opacity-70">{projectedRooms.filter(r => r.status === RoomStatus.OCCUPIED).length}</span>
             </button>
+            
+            <button 
+                onClick={() => setFilter(RoomStatus.RESERVED)}
+                className={`w-full text-left px-4 py-2.5 rounded-lg flex items-center justify-between transition-colors ${filter === RoomStatus.RESERVED ? 'bg-blue-900/50 text-blue-400 border border-blue-800' : 'hover:bg-slate-800 text-slate-400'}`}
+            >
+                <span className="text-sm">已预订</span>
+                <span className="bg-slate-800 px-2 py-0.5 rounded text-xs opacity-70">{projectedRooms.filter(r => r.status === RoomStatus.RESERVED).length}</span>
+            </button>
 
             <button 
                 onClick={() => setFilter(RoomStatus.MAINTENANCE)}
@@ -458,6 +573,7 @@ export default function App() {
                     log.action === 'CHECK_IN' ? 'text-blue-400' : 
                     log.action === 'CHECK_OUT' ? 'text-rose-400' : 
                     log.action === 'MAINTENANCE' ? 'text-gray-400' :
+                    log.action === 'RESERVE' ? 'text-purple-400' :
                     'text-slate-300'
                 }`}>
                     {log.details}
@@ -585,7 +701,7 @@ export default function App() {
           {currentView === 'dashboard' ? (
             <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-300">
                 {/* Stats Dashboard - Passing projected rooms and selected date */}
-                <StatsBoard rooms={projectedRooms} date={selectedDate} />
+                <StatsBoard rooms={projectedRooms} date={selectedDate} history={history} />
 
                 {/* Room Grid - Showing projected status */}
                 <div>
@@ -612,7 +728,7 @@ export default function App() {
             </div>
           ) : currentView === 'matrix' ? (
             <div className="flex-1 flex flex-col animate-in fade-in slide-in-from-bottom-4 duration-300">
-                 <RoomMatrix rooms={rooms} startDate={selectedDate} />
+                 <RoomMatrix rooms={rooms} startDate={selectedDate} onRoomClick={(r) => setSelectedRoom(r)} />
             </div>
           ) : (
             <div className="flex-1 flex flex-col animate-in fade-in slide-in-from-bottom-4 duration-300">
@@ -627,10 +743,14 @@ export default function App() {
       {/* Modals */}
       <RoomActionModal 
         room={selectedRoom} 
+        availableRooms={availableRoomsForSwap}
         onClose={() => setSelectedRoom(null)}
         onCheckIn={handleCheckIn}
         onCheckOut={handleCheckOut}
         onClean={handleClean}
+        onChangeRoom={handleChangeRoom}
+        onUpdateInfo={handleUpdateGuestInfo}
+        onReserve={handleReserve}
       />
       
       <QuickCheckInModal
@@ -638,6 +758,7 @@ export default function App() {
         onClose={() => setIsQuickCheckInOpen(false)}
         rooms={rooms}
         onCheckIn={handleCheckIn}
+        initialDate={selectedDate}
       />
 
       <PriceManagementModal 

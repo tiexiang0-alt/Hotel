@@ -1,22 +1,20 @@
 import React, { useMemo } from 'react';
 import { Room, RoomStatus, BookingSource } from '../types';
-import { Calendar, User, LogOut, Wrench } from 'lucide-react';
+import { Calendar, User, LogOut, Wrench, CalendarPlus } from 'lucide-react';
 
 interface RoomMatrixProps {
   rooms: Room[];
   startDate?: string; // Optional start date for the matrix
+  onRoomClick: (room: Room) => void;
 }
 
-export const RoomMatrix: React.FC<RoomMatrixProps> = ({ rooms, startDate }) => {
+export const RoomMatrix: React.FC<RoomMatrixProps> = ({ rooms, startDate, onRoomClick }) => {
   // Generate next 7 days based on startDate or Today
   const dates = useMemo(() => {
     const days = [];
     const baseDate = startDate ? new Date(startDate) : new Date();
     
     // Ensure we are working with clean dates (no time component issues)
-    // If startDate string is YYYY-MM-DD, new Date(str) might be UTC. 
-    // We adjust for timezone offset if it came from the date picker (which is local YYYY-MM-DD)
-    // Actually, simpler to just use the string parts to construct the date to avoid UTC shifts
     if (startDate) {
         const [y, m, d] = startDate.split('-').map(Number);
         baseDate.setFullYear(y, m - 1, d);
@@ -48,8 +46,6 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({ rooms, startDate }) => {
   const getCellStatus = (room: Room, dateStr: string) => {
     // 0. Maintenance active check
     if (room.status === RoomStatus.MAINTENANCE) {
-        // Assume maintenance blocks all future dates until cleared manually
-        // Since we don't have maintenance end dates in this simple model, we block all
         return { type: 'MAINTENANCE', note: room.notes };
     }
 
@@ -76,15 +72,32 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({ rooms, startDate }) => {
                 };
             }
             
-            // Highlight checkout day
-            if (dateStr === checkOut) {
-                 return { type: 'CHECKOUT', source: room.source };
+            // Highlight checkout day, but check if there's a reservation starting SAME day first
+            // Fallthrough to check reservations
+        }
+    }
+    
+    // 2. Check Future Reservations
+    if (room.reservations && room.reservations.length > 0) {
+        for (const res of room.reservations) {
+            if (dateStr >= res.checkInDate && dateStr < res.checkOutDate) {
+                const isStart = dateStr === res.checkInDate;
+                return {
+                    type: 'RESERVED_FUTURE',
+                    source: res.source,
+                    guest: res.guestName,
+                    isStart
+                };
             }
         }
     }
 
-    // 2. If it's TODAY (Real Today) and the room is Dirty
-    // Only show dirty status if the column corresponds to the actual current day.
+    // 3. Checkout Day Visuals (only if no reservation starts today)
+    if (room.status === RoomStatus.OCCUPIED && room.currentGuest?.checkOutDate === dateStr) {
+         return { type: 'CHECKOUT', source: room.source };
+    }
+
+    // 4. If it's TODAY (Real Today) and the room is Dirty
     const realToday = new Date().toISOString().split('T')[0];
     if (dateStr === realToday && room.status === RoomStatus.DIRTY) {
         return { type: 'DIRTY' };
@@ -100,6 +113,14 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({ rooms, startDate }) => {
           default: return 'bg-rose-100 border-rose-300 text-rose-800'; // Offline/Occupied
       }
   };
+  
+  const getReservationColor = (source?: BookingSource) => {
+      switch(source) {
+          case BookingSource.MEITUAN: return 'bg-yellow-50 border-yellow-200 text-yellow-700';
+          case BookingSource.CTRIP: return 'bg-blue-50 border-blue-200 text-blue-700';
+          default: return 'bg-purple-50 border-purple-200 text-purple-700'; 
+      }
+  };
 
   return (
     <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden flex flex-col h-full">
@@ -113,7 +134,7 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({ rooms, startDate }) => {
             <div className="flex items-center gap-1.5"><span className="w-4 h-4 bg-yellow-100 border border-yellow-300 rounded"></span> 美团</div>
             <div className="flex items-center gap-1.5"><span className="w-4 h-4 bg-blue-100 border border-blue-300 rounded"></span> 携程</div>
             <div className="flex items-center gap-1.5"><span className="w-4 h-4 bg-rose-100 border border-rose-300 rounded"></span> 线下/在住</div>
-             <div className="flex items-center gap-1.5"><span className="w-4 h-4 bg-slate-200 border border-slate-300 rounded"></span> 维修</div>
+             <div className="flex items-center gap-1.5"><span className="w-4 h-4 bg-purple-50 border border-purple-200 border-dashed rounded"></span> 预订</div>
         </div>
       </div>
 
@@ -143,28 +164,47 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({ rooms, startDate }) => {
                 <div className="divide-y divide-gray-100">
                     {rooms.map(room => (
                         <div key={room.id} className="grid grid-cols-[100px_repeat(7,1fr)] hover:bg-gray-50 transition-colors">
-                            {/* Room Number Column */}
-                            <div className="p-2 border-r border-gray-200 bg-white font-bold text-gray-700 text-sm flex flex-col items-center justify-center sticky left-0 z-10 shadow-[4px_0_10px_-5px_rgba(0,0,0,0.1)]">
+                            {/* Room Number Column - Clickable */}
+                            <div 
+                                onClick={() => onRoomClick(room)}
+                                className="p-2 border-r border-gray-200 bg-white font-bold text-gray-700 text-sm flex flex-col items-center justify-center sticky left-0 z-10 shadow-[4px_0_10px_-5px_rgba(0,0,0,0.1)] cursor-pointer hover:bg-blue-50 transition-colors"
+                            >
                                 {room.number}
                                 <span className="text-[10px] text-gray-400 font-normal mt-0.5 px-2 py-0.5 bg-gray-50 rounded-full">
                                     {room.type.substring(0, 2)}
                                 </span>
                             </div>
 
-                            {/* Date Columns */}
+                            {/* Date Columns - All Clickable */}
                             {dates.map(d => {
                                 const status = getCellStatus(room, d.fullDate);
                                 
                                 return (
-                                    <div key={d.fullDate} className={`p-1.5 border-r border-gray-100 h-20 relative ${d.isToday ? 'bg-blue-50/10' : ''}`}>
+                                    <div 
+                                        key={d.fullDate} 
+                                        onClick={() => onRoomClick(room)}
+                                        className={`p-1.5 border-r border-gray-100 h-20 relative cursor-pointer hover:bg-blue-50/30 transition-colors ${d.isToday ? 'bg-blue-50/10' : ''}`}
+                                    >
                                         {status?.type === 'STAY' && (
-                                            <div className={`w-full h-full rounded-lg border text-xs p-2 flex flex-col justify-center shadow-sm overflow-hidden transition-transform hover:scale-[1.02] cursor-default ${getSourceColor(status.source)}`}>
+                                            <div className={`w-full h-full rounded-lg border text-xs p-2 flex flex-col justify-center shadow-sm overflow-hidden transition-transform hover:scale-[1.02] cursor-pointer ${getSourceColor(status.source)}`}>
                                                 <div className="font-bold truncate flex items-center gap-1.5 text-sm">
                                                     {status.isStart && <User size={12} />}
                                                     {status.guest}
                                                 </div>
                                                 <div className="text-[10px] opacity-80 mt-1 truncate">
                                                     {status.isStart ? '入住' : status.isLastNight ? '续住 (明退)' : '续住'}
+                                                </div>
+                                            </div>
+                                        )}
+                                        
+                                        {status?.type === 'RESERVED_FUTURE' && (
+                                            <div className={`w-full h-full rounded-lg border border-dashed text-xs p-2 flex flex-col justify-center shadow-sm overflow-hidden transition-transform hover:scale-[1.02] cursor-pointer ${getReservationColor(status.source)}`}>
+                                                <div className="font-bold truncate flex items-center gap-1.5 text-sm">
+                                                    {status.isStart && <CalendarPlus size={12} />}
+                                                    {status.guest}
+                                                </div>
+                                                <div className="text-[10px] opacity-80 mt-1 truncate">
+                                                    预订
                                                 </div>
                                             </div>
                                         )}

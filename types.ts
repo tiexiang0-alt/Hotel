@@ -22,6 +22,16 @@ export interface Guest {
   checkOutDate?: string; // ISO String YYYY-MM-DD
 }
 
+export interface Reservation {
+  id: string;
+  guestName: string;
+  phone: string;
+  checkInDate: string; // ISO String YYYY-MM-DD
+  checkOutDate: string; // ISO String YYYY-MM-DD
+  source: BookingSource;
+  notes?: string;
+}
+
 export interface Room {
   id: string;
   number: string;
@@ -30,6 +40,7 @@ export interface Room {
   price: number;
   status: RoomStatus;
   currentGuest?: Guest;
+  reservations?: Reservation[]; // Future reservations
   source?: BookingSource;
   notes?: string;
 }

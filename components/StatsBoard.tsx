@@ -1,5 +1,5 @@
 import React from 'react';
-import { Room, RoomStatus, BookingSource } from '../types';
+import { Room, RoomStatus, BookingSource, BookingHistoryItem } from '../types';
 import { ROOM_TYPES } from '../constants';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
 import { Coins, TrendingUp } from 'lucide-react';
@@ -7,9 +7,10 @@ import { Coins, TrendingUp } from 'lucide-react';
 interface StatsBoardProps {
   rooms: Room[];
   date: string; // YYYY-MM-DD
+  history: BookingHistoryItem[];
 }
 
-export const StatsBoard: React.FC<StatsBoardProps> = ({ rooms, date }) => {
+export const StatsBoard: React.FC<StatsBoardProps> = ({ rooms, date, history }) => {
   // Calculate Status Stats
   const total = rooms.length;
   const occupied = rooms.filter(r => r.status === RoomStatus.OCCUPIED).length;
@@ -46,20 +47,31 @@ export const StatsBoard: React.FC<StatsBoardProps> = ({ rooms, date }) => {
 
   const meituanRooms = rooms.filter(r => r.status === RoomStatus.OCCUPIED && r.source === BookingSource.MEITUAN).map(r => r.number);
   const ctripRooms = rooms.filter(r => r.status === RoomStatus.OCCUPIED && r.source === BookingSource.CTRIP).map(r => r.number);
-  const occupiedRooms = rooms.filter(r => r.status === RoomStatus.OCCUPIED).map(r => r.number);
   
-  // Checkout Logic - Based on the passed 'date' prop, not just today
-  const checkoutTodayRooms = rooms.filter(r => {
-      // Logic 1: If status is OCCUPIED, check if checkout date is 'date'
-      if (r.status === RoomStatus.OCCUPIED && r.currentGuest) {
-          return r.currentGuest.checkOutDate === date;
-      }
-      // Logic 2: If status is DIRTY (simulating checkout just happened or pending), maybe count it?
-      if (r.status === RoomStatus.OCCUPIED && r.notes && r.notes.includes(`至 ${date}`)) return true;
-      
-      return false;
-  }).map(r => r.number);
+  // Checkout Logic: Combined Actual + Expected
+  // 1. Pending Checkouts (Currently Occupied and due out today)
+  const pendingCheckouts = rooms.filter(r => 
+      r.status === RoomStatus.OCCUPIED && 
+      r.currentGuest && 
+      r.currentGuest.checkOutDate === date
+  ).map(r => r.number);
 
+  // 2. Completed Checkouts (From History, matching today's date)
+  const completedCheckouts = history
+      .filter(h => h.checkOutDate === date)
+      .map(h => h.roomNumber);
+
+  // Merge unique room numbers for "Checkout" list
+  const allCheckoutRooms = Array.from(new Set([...pendingCheckouts, ...completedCheckouts])).sort();
+
+  // Occupied Rooms Logic (Refined)
+  // Exclude rooms that are due to check out today (pendingCheckouts) to avoid duplication
+  // Shows only Stayover/Continuing rooms (checkOutDate !== today)
+  const occupiedRooms = rooms.filter(r => 
+      r.status === RoomStatus.OCCUPIED && 
+      r.currentGuest?.checkOutDate !== date
+  ).map(r => r.number);
+  
   // Available Rooms By Type Logic
   const availableByType = ROOM_TYPES.map(type => ({
     type,
@@ -198,16 +210,16 @@ export const StatsBoard: React.FC<StatsBoardProps> = ({ rooms, date }) => {
                 />
                 
                 <StatRow 
-                    label="预计退房" 
-                    count={checkoutTodayRooms.length} 
-                    numbers={checkoutTodayRooms} 
+                    label="退房 (已退+预离)" 
+                    count={allCheckoutRooms.length} 
+                    numbers={allCheckoutRooms} 
                     bgClass="bg-red-50"
                     colorClass="text-red-700"
                 />
 
                 {/* Restored: Occupied Rooms */}
                 <StatRow 
-                    label="在住房间" 
+                    label="在住房间 (续住)" 
                     count={occupiedRooms.length} 
                     numbers={occupiedRooms} 
                     bgClass="bg-gray-100"

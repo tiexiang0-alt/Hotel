@@ -1,16 +1,17 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Room, RoomStatus, BookingSource } from '../types';
 import { ROOM_TYPES, HOLIDAYS } from '../constants';
-import { X, Zap, CheckCircle, AlertCircle, Calendar, FileText, Clock, Bed } from 'lucide-react';
+import { X, Zap, CheckCircle, AlertCircle, Calendar, FileText, Clock, Bed, Sparkles, LogOut } from 'lucide-react';
 
 interface QuickCheckInModalProps {
   isOpen: boolean;
   onClose: () => void;
   rooms: Room[];
-  onCheckIn: (roomId: string, guestName: string, source: BookingSource, notes: string, checkOutDate?: string) => void;
+  onCheckIn: (roomId: string, guestName: string, source: BookingSource, notes: string, checkOutDate?: string, checkInDate?: string) => void;
+  initialDate?: string;
 }
 
-export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({ isOpen, onClose, rooms, onCheckIn }) => {
+export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({ isOpen, onClose, rooms, onCheckIn, initialDate }) => {
   const [guestName, setGuestName] = useState('');
   const [selectedType, setSelectedType] = useState(ROOM_TYPES[0]);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
@@ -23,19 +24,72 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({ isOpen, on
     return new Date(d.getTime() - offset).toISOString().split('T')[0];
   };
 
-  const [checkInDate, setCheckInDate] = useState(getLocalISOString(new Date()));
+  // Initialize with initialDate or Today
+  const [checkInDate, setCheckInDate] = useState(initialDate || getLocalISOString(new Date()));
   const [checkOutDate, setCheckOutDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 1); // Default to tomorrow
-    return getLocalISOString(d);
+    const start = initialDate ? new Date(initialDate) : new Date();
+    start.setDate(start.getDate() + 1); // Default to next day
+    return getLocalISOString(start);
   });
+
+  // Sync with prop when it changes (and modal is open)
+  useEffect(() => {
+      if (isOpen && initialDate) {
+          setCheckInDate(initialDate);
+          const d = new Date(initialDate);
+          d.setDate(d.getDate() + 1);
+          setCheckOutDate(getLocalISOString(d));
+      } else if (isOpen && !initialDate) {
+          // Reset to today if no specific date passed
+          const today = getLocalISOString(new Date());
+          setCheckInDate(today);
+          const d = new Date();
+          d.setDate(d.getDate() + 1);
+          setCheckOutDate(getLocalISOString(d));
+      }
+  }, [isOpen, initialDate]);
 
   const [activeTab, setActiveTab] = useState<'form' | 'forecast'>('form');
 
-  // Filter available (clean) rooms of the selected type for TODAY
+  // Filter available rooms of the selected type based on Date Overlaps
   const availableRooms = useMemo(() => {
-    return rooms.filter(r => r.status === RoomStatus.AVAILABLE && r.type === selectedType);
-  }, [rooms, selectedType]);
+    return rooms.filter(r => {
+        // 1. Must match selected type
+        if (r.type !== selectedType) return false;
+
+        // 2. Must not be in Maintenance
+        if (r.status === RoomStatus.MAINTENANCE) return false;
+
+        // 3. Time-based Availability Check
+        // Interval A (Target): [checkInDate, checkOutDate)
+        const targetStart = checkInDate;
+        const targetEnd = checkOutDate;
+
+        // Check conflict with Current Guest (Interval B)
+        if (r.currentGuest && r.currentGuest.checkInDate && r.currentGuest.checkOutDate) {
+            const guestStart = r.currentGuest.checkInDate;
+            const guestEnd = r.currentGuest.checkOutDate;
+            
+            // Overlap Condition: StartA < EndB && StartB < EndA
+            // Overlap means the room is BUSY. We want rooms that are NOT busy.
+            if (targetStart < guestEnd && guestStart < targetEnd) {
+                return false; // Conflict found
+            }
+        }
+
+        // Check conflict with Reservations (Interval C...)
+        if (r.reservations && r.reservations.length > 0) {
+            const hasConflict = r.reservations.some(res => {
+                const resStart = res.checkInDate;
+                const resEnd = res.checkOutDate;
+                return targetStart < resEnd && resStart < targetEnd;
+            });
+            if (hasConflict) return false; // Conflict found
+        }
+
+        return true;
+    });
+  }, [rooms, selectedType, checkInDate, checkOutDate]);
 
   // Effect to default to first available room when type or list changes
   useEffect(() => {
@@ -82,18 +136,32 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({ isOpen, on
 
   // Calculate availability for the table
   const getAvailabilityCount = (type: string, dayIndex: number) => {
-    const totalRooms = rooms.filter(r => r.type === type).length;
-    
-    // For Today (Index 0), use real status
-    if (dayIndex === 0) {
-        return rooms.filter(r => r.type === type && r.status === RoomStatus.AVAILABLE).length;
-    }
+    // Determine the date for this column
+    const d = new Date();
+    d.setDate(d.getDate() + dayIndex);
+    const offset = d.getTimezoneOffset() * 60000;
+    const dateStr = new Date(d.getTime() - offset).toISOString().split('T')[0];
+    const nextDateStr = new Date(d.getTime() - offset + 86400000).toISOString().split('T')[0];
 
-    // For future days, simulate availability (mock data logic)
-    const baseOccupancy = rooms.filter(r => r.type === type && r.status === RoomStatus.OCCUPIED).length;
-    const variance = (type.length + dayIndex) % 4; 
-    const simulatedAvailable = Math.max(0, totalRooms - Math.max(0, baseOccupancy - variance));
-    return simulatedAvailable;
+    // Count rooms available on this specific date
+    return rooms.filter(r => {
+        if (r.type !== type) return false;
+        if (r.status === RoomStatus.MAINTENANCE) return false;
+        
+        // Check occupation for this specific 24h slot
+        const targetStart = dateStr;
+        const targetEnd = nextDateStr;
+
+        if (r.currentGuest && r.currentGuest.checkInDate && r.currentGuest.checkOutDate) {
+             if (targetStart < r.currentGuest.checkOutDate && r.currentGuest.checkInDate < targetEnd) return false;
+        }
+
+        if (r.reservations) {
+            if (r.reservations.some(res => targetStart < res.checkOutDate && res.checkInDate < targetEnd)) return false;
+        }
+
+        return true;
+    }).length;
   };
 
   const handleCheckInDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -112,22 +180,13 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({ isOpen, on
     e.preventDefault();
     if (!selectedRoomId) return;
 
-    const finalNotes = `[${checkInDate} 至 ${checkOutDate} (${nights}晚)] ${notes}`;
-    
-    // Pass checkOutDate explicitly
-    onCheckIn(selectedRoomId, guestName, source, finalNotes, checkOutDate);
+    // Pass explicit checkInDate and checkOutDate
+    onCheckIn(selectedRoomId, guestName, source, notes, checkOutDate, checkInDate);
     
     // Close and reset basic fields
     onClose();
     setGuestName('');
     setNotes('');
-    
-    // Reset dates
-    const today = new Date();
-    setCheckInDate(getLocalISOString(today));
-    const tmr = new Date();
-    tmr.setDate(tmr.getDate() + 1);
-    setCheckOutDate(getLocalISOString(tmr));
   };
 
   if (!isOpen) return null;
@@ -188,33 +247,57 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({ isOpen, on
                         <div className="flex justify-between items-center mb-2">
                             <label className="text-sm font-medium text-gray-700">选择房间号</label>
                             <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${availableRooms.length > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
-                                {availableRooms.length > 0 ? `剩余 ${availableRooms.length} 间` : '无可用房间'}
+                                {availableRooms.length > 0 ? `可选 ${availableRooms.length} 间` : '无可用房间'}
                             </span>
                         </div>
                         
                         {availableRooms.length > 0 ? (
                             <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 max-h-40 overflow-y-auto p-1 bg-white border border-gray-200 rounded-xl">
-                                {availableRooms.map(room => (
-                                    <button
-                                        key={room.id}
-                                        type="button"
-                                        onClick={() => setSelectedRoomId(room.id)}
-                                        className={`py-2 text-sm font-bold rounded-lg border transition-all ${
-                                            selectedRoomId === room.id 
-                                            ? 'bg-blue-600 border-blue-600 text-white shadow-md' 
-                                            : 'bg-white border-gray-200 text-gray-600 hover:border-blue-400 hover:text-blue-500'
-                                        }`}
-                                    >
-                                        {room.number}
-                                    </button>
-                                ))}
+                                {availableRooms.map(room => {
+                                    // Visual hints for room state even if available
+                                    const isDirty = room.status === RoomStatus.DIRTY;
+                                    const isCheckingOut = room.status === RoomStatus.OCCUPIED; // If it appears here, it means checkin >= guestEnd (available)
+                                    
+                                    return (
+                                        <button
+                                            key={room.id}
+                                            type="button"
+                                            onClick={() => setSelectedRoomId(room.id)}
+                                            className={`relative py-2 text-sm font-bold rounded-lg border transition-all flex flex-col items-center justify-center ${
+                                                selectedRoomId === room.id 
+                                                ? 'bg-blue-600 border-blue-600 text-white shadow-md' 
+                                                : 'bg-white border-gray-200 text-gray-600 hover:border-blue-400 hover:text-blue-500'
+                                            }`}
+                                        >
+                                            {room.number}
+                                            {/* Status indicators */}
+                                            {isDirty && (
+                                                <span className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 border-2 ${selectedRoomId === room.id ? 'border-blue-600' : 'border-white'}`} title="脏房"></span>
+                                            )}
+                                            {isCheckingOut && (
+                                                 <span className={`absolute -top-1 -right-1 flex h-2.5 w-2.5`}>
+                                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                                                    <span className={`relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500 border-2 ${selectedRoomId === room.id ? 'border-blue-600' : 'border-white'}`} title="今日预离"></span>
+                                                </span>
+                                            )}
+                                        </button>
+                                    );
+                                })}
                             </div>
                         ) : (
                             <div className="py-4 text-center border-2 border-dashed border-gray-200 rounded-xl bg-white">
                                 <AlertCircle size={20} className="mx-auto text-rose-400 mb-1" />
-                                <p className="text-xs text-gray-400">该房型当前无空闲净房</p>
+                                <p className="text-xs text-gray-400">该时段无空闲房间</p>
                             </div>
                         )}
+                        <div className="flex gap-4 mt-2 justify-end">
+                            <div className="flex items-center gap-1 text-[10px] text-gray-400">
+                                <span className="w-2 h-2 rounded-full bg-amber-500"></span> 待打扫
+                            </div>
+                            <div className="flex items-center gap-1 text-[10px] text-gray-400">
+                                <span className="w-2 h-2 rounded-full bg-rose-500"></span> 今日预离
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -329,7 +412,7 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({ isOpen, on
                 </table>
                 <div className="p-4 bg-blue-50/50 border-t border-blue-100 text-xs text-blue-600 flex items-start gap-2 m-4 rounded-xl">
                     <AlertCircle size={14} className="mt-0.5 shrink-0" />
-                    <p>提示：房量预测仅基于当前系统预订。手动选择房间仅限“今天”的可用净房。若需预定未来日期，请在备注中说明。</p>
+                    <p>提示：房量预测仅基于当前系统预订。左侧手动选择房间已根据选择的日期范围过滤，仅显示该时段可用的房间。</p>
                 </div>
             </div>
         </div>
